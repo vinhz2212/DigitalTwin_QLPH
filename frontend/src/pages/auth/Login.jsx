@@ -73,7 +73,11 @@ function LoginBridge() {
     <group>
       <mesh position={[0, -1.74, 0]} castShadow receiveShadow>
         <boxGeometry args={[2.25, 0.12, 0.82]} />
-        <meshStandardMaterial color="#1e40af" roughness={0.48} metalness={0.12} />
+        <meshStandardMaterial
+          color="#1e40af"
+          roughness={0.48}
+          metalness={0.12}
+        />
       </mesh>
       {[0.41, -0.41].map((z) => (
         <group key={z}>
@@ -93,14 +97,22 @@ function LoginBridge() {
           {[-1.05, -0.525, 0, 0.525, 1.05].map((x) => (
             <mesh key={`${z}-${x}`} position={[x, -1.5, z]} castShadow>
               <boxGeometry args={[0.045, 0.38, 0.055]} />
-              <meshStandardMaterial color="#1e3a8a" metalness={0.2} roughness={0.4} />
+              <meshStandardMaterial
+                color="#1e3a8a"
+                metalness={0.2}
+                roughness={0.4}
+              />
             </mesh>
           ))}
         </group>
       ))}
       <mesh position={[0, -1.29, 0]} castShadow>
         <boxGeometry args={[2.3, 0.08, 0.9]} />
-        <meshStandardMaterial color="#3b82f6" metalness={0.18} roughness={0.42} />
+        <meshStandardMaterial
+          color="#3b82f6"
+          metalness={0.18}
+          roughness={0.42}
+        />
       </mesh>
       {[-1.025, 1.025].map((x) => (
         <mesh key={`bridge-entry-${x}`} position={[x, -1.55, 0]}>
@@ -251,10 +263,16 @@ export default function Login() {
 
         <div className="relative z-10 w-full max-w-5xl">
           <div className="mb-3 flex items-center justify-center gap-4 text-center">
-            <span className="flex h-16 w-16 items-center justify-center rounded-2xl border border-blue-300/30 bg-blue-500/15 text-3xl shadow-lg shadow-blue-950/40">🎓</span>
+            <span className="flex h-16 w-16 items-center justify-center rounded-2xl border border-blue-300/30 bg-blue-500/15 text-3xl shadow-lg shadow-blue-950/40">
+              🎓
+            </span>
             <div>
-              <p className="text-3xl font-extrabold tracking-tight">Smart<span className="text-sky-400">Campus</span></p>
-              <p className="text-sm text-blue-200/70">Digital Twin Management System</p>
+              <p className="text-3xl font-extrabold tracking-tight">
+                Smart<span className="text-sky-400">Campus</span>
+              </p>
+              <p className="text-sm text-blue-200/70">
+                Digital Twin Management System
+              </p>
             </div>
           </div>
 
@@ -290,8 +308,12 @@ export default function Login() {
             <div className="hidden items-center gap-3 text-right sm:flex">
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.9)]" />
               <div>
-                <p className="text-xs font-semibold text-blue-100">Hệ thống đang hoạt động</p>
-                <p className="mt-1 text-xs text-slate-400">Tất cả dịch vụ vận hành ổn định</p>
+                <p className="text-xs font-semibold text-blue-100">
+                  Hệ thống đang hoạt động
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Tất cả dịch vụ vận hành ổn định
+                </p>
               </div>
             </div>
           </div>
@@ -300,14 +322,22 @@ export default function Login() {
 
       {/* Khu vực đăng nhập */}
       <section className="relative flex min-h-screen items-center justify-center overflow-hidden px-5 py-10 sm:px-8 lg:px-10">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-28 top-10 h-64 w-64 rounded-full border border-blue-100" />
-        <div aria-hidden="true" className="pointer-events-none absolute -right-12 top-24 h-40 w-40 rounded-full border border-blue-100" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-28 top-10 h-64 w-64 rounded-full border border-blue-100"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-12 top-24 h-40 w-40 rounded-full border border-blue-100"
+        />
         <div className="w-full max-w-md">
           <div className="mb-8 text-center lg:hidden">
             <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-2xl text-white shadow-lg shadow-blue-200">
               🎓
             </span>
-            <p className="mt-3 text-lg font-bold text-slate-900">SmartCampus</p>
+            <p className="mt-3 text-lg font-bold text-slate-900">
+              Smart Campus
+            </p>
             <p className="text-xs text-slate-500">Digital Twin System</p>
           </div>
 
@@ -317,7 +347,7 @@ export default function Login() {
                 Đăng nhập
               </h2>
               <p className="mt-2 text-sm leading-6 text-slate-500">
-                Chào mừng bạn trở lại SmartCampus
+                Chào mừng bạn trở lại Smart Campus
               </p>
             </div>
 
@@ -401,7 +431,12 @@ export default function Login() {
                   />
                   Ghi nhớ đăng nhập
                 </label>
-                <Link to="/forgot-password" className="font-semibold text-blue-600 hover:text-blue-700 hover:underline">Quên mật khẩu?</Link>
+                <Link
+                  to="/forgot-password"
+                  className="font-semibold text-blue-600 hover:text-blue-700 hover:underline"
+                >
+                  Quên mật khẩu?
+                </Link>
               </div>
 
               <button
