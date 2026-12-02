@@ -37,6 +37,12 @@ const INCIDENT_TYPES = {
 };
 
 const AI_REQUEST_TIMEOUT_MS = 150000;
+const MIN_THINKING_MS = 3000;
+
+function waitForMinimumThinking(startedAt) {
+  const remaining = Math.max(0, MIN_THINKING_MS - (Date.now() - startedAt));
+  return new Promise((resolve) => window.setTimeout(resolve, remaining));
+}
 
 function getAIRequestErrorMessage(error, fallbackMessage) {
   if (error.response?.data?.message) {
@@ -163,7 +169,9 @@ function loadSavedMessages() {
       return [createWelcomeMessage()];
     }
 
-    return parsed.length > 0 ? parsed : [createWelcomeMessage()];
+    return parsed.length > 0
+      ? parsed.map((message) => ({ ...message, animate: false }))
+      : [createWelcomeMessage()];
   } catch {
     return [createWelcomeMessage()];
   }
@@ -246,7 +254,72 @@ function MessageText({ content }) {
   );
 }
 
-function MessageBubble({ message }) {
+function RevealedMessage({ content, animate = false, onComplete, onProgress }) {
+  const [visibleLength, setVisibleLength] = useState(() =>
+    animate ? 0 : Array.from(String(content || "")).length,
+  );
+  const onCompleteRef = useRef(onComplete);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
+
+  useEffect(() => {
+    if (animate) onProgress?.();
+  }, [animate, onProgress, visibleLength]);
+
+  useEffect(() => {
+    const characters = Array.from(String(content || ""));
+    if (
+      !animate ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      setVisibleLength(characters.length);
+      if (animate) onCompleteRef.current?.();
+      return;
+    }
+
+    let currentLength = 0;
+    const charactersPerTick = Math.max(1, Math.ceil(characters.length / 160));
+    const timer = window.setInterval(() => {
+      currentLength = Math.min(
+        currentLength + charactersPerTick,
+        characters.length,
+      );
+      setVisibleLength(currentLength);
+      if (currentLength === characters.length) {
+        window.clearInterval(timer);
+        onCompleteRef.current?.();
+      }
+    }, 16);
+
+    return () => window.clearInterval(timer);
+  }, [content, animate]);
+
+  const characters = Array.from(String(content || ""));
+  const isRevealing = animate && visibleLength < characters.length;
+
+  return (
+    <>
+      <div aria-hidden={isRevealing ? "true" : undefined}>
+        <MessageText content={characters.slice(0, visibleLength).join("")} />
+        {isRevealing && (
+          <span
+            aria-hidden="true"
+            className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-blue-600 align-middle"
+          />
+        )}
+      </div>
+      {isRevealing && (
+        <span className="sr-only" aria-live="polite">
+          {content}
+        </span>
+      )}
+    </>
+  );
+}
+
+function MessageBubble({ message, onAnimationComplete, onReveal }) {
   const isAssistant = message.role === "assistant";
 
   return (
@@ -279,7 +352,12 @@ function MessageBubble({ message }) {
             Cảnh báo tự động
           </p>
         )}
-        <MessageText content={message.content} />
+        <RevealedMessage
+          content={message.content}
+          animate={Boolean(message.animate)}
+          onComplete={onAnimationComplete}
+          onProgress={onReveal}
+        />
         <p
           className={`mt-2 flex items-center gap-1 text-[11px] ${
             isAssistant ? "text-slate-400" : "text-blue-100"
@@ -293,12 +371,29 @@ function MessageBubble({ message }) {
   );
 }
 
-function ResultContent({ content }) {
+function ResultContent({ content, animate = false, onAnimationComplete }) {
+  const scrollRef = useRef(null);
   if (!content) return null;
 
   return (
-    <div className="max-h-80 space-y-1.5 overflow-y-auto rounded-xl border border-slate-100 bg-slate-50 p-4 text-sm leading-6 text-slate-700">
-      <MessageText content={content} />
+    <div
+      ref={scrollRef}
+      className="max-h-80 space-y-1.5 overflow-y-auto rounded-xl border border-slate-100 bg-slate-50 p-4 text-sm leading-6 text-slate-700"
+    >
+      <RevealedMessage
+        content={content}
+        animate={animate}
+        onComplete={onAnimationComplete}
+        onProgress={() => {
+          const container = scrollRef.current;
+          if (
+            container &&
+            container.scrollHeight - container.scrollTop - container.clientHeight < 180
+          ) {
+            container.scrollTop = container.scrollHeight;
+          }
+        }}
+      />
     </div>
   );
 }
@@ -381,13 +476,50 @@ function EmptyResult({ icon: Icon = Sparkles, text }) {
   );
 }
 
+function ThinkingDots({ panel = false }) {
+  const [showDots, setShowDots] = useState(true);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShowDots(false), MIN_THINKING_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  return (
+    <div
+      role="status"
+      aria-label="AI đang xử lý"
+      className={
+        panel
+          ? "flex min-h-40 items-center justify-center gap-1.5 rounded-xl border border-dashed border-blue-200 bg-blue-50/50"
+          : "flex items-center gap-1.5"
+      }
+    >
+      {showDots ? (
+        [0, 1, 2].map((index) => (
+          <span
+            key={index}
+            aria-hidden="true"
+            className="h-2.5 w-2.5 animate-bounce rounded-full bg-blue-500 motion-reduce:animate-none"
+            style={{ animationDelay: `${index * 150}ms` }}
+          />
+        ))
+      ) : (
+        <>
+          <LoaderCircle size={16} className="animate-spin text-blue-600" />
+          <span className="ml-1 text-sm text-slate-500">AI đang trả lời...</span>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function AIAssistant() {
   const [messages, setMessages] = useState(loadSavedMessages);
   const [savedWorkspace] = useState(loadSavedWorkspace);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState("chat");
-  const messagesEndRef = useRef(null);
+  const chatScrollRef = useRef(null);
   const alertWatermarkRef = useRef(loadAlertWatermark());
   const alertFetchVersionRef = useRef(0);
 
@@ -397,6 +529,7 @@ export default function AIAssistant() {
   );
   const [incidentError, setIncidentError] = useState("");
   const [incidentLoading, setIncidentLoading] = useState(false);
+  const [incidentAnimating, setIncidentAnimating] = useState(false);
 
   const [maintenanceForm, setMaintenanceForm] = useState(
     savedWorkspace.maintenanceForm,
@@ -406,11 +539,13 @@ export default function AIAssistant() {
   );
   const [maintenanceError, setMaintenanceError] = useState("");
   const [maintenanceLoading, setMaintenanceLoading] = useState(false);
+  const [maintenanceAnimating, setMaintenanceAnimating] = useState(false);
 
   const [roomForm, setRoomForm] = useState(savedWorkspace.roomForm);
   const [roomResult, setRoomResult] = useState(savedWorkspace.roomResult);
   const [roomError, setRoomError] = useState("");
   const [roomLoading, setRoomLoading] = useState(false);
+  const [roomAnimating, setRoomAnimating] = useState(false);
 
   const appendAutomaticAlerts = useCallback((alerts) => {
     if (!Array.isArray(alerts) || alerts.length === 0) return;
@@ -486,18 +621,30 @@ export default function AIAssistant() {
   ]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container = chatScrollRef.current;
+    if (container) {
+      container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    }
   }, [messages, loading]);
 
-  const addAssistantMessage = (content) => {
+  const addAssistantMessage = (content, animate = false) => {
     setMessages((previous) => [
       ...previous,
       {
         role: "assistant",
         content,
         time: getCurrentTime(),
+        animate,
       },
     ]);
+  };
+
+  const finishChatAnimation = (index) => {
+    setMessages((previous) =>
+      previous.map((message, messageIndex) =>
+        messageIndex === index ? { ...message, animate: false } : message,
+      ),
+    );
   };
 
   const handleSend = async (event) => {
@@ -519,6 +666,7 @@ export default function AIAssistant() {
     setMessages((previous) => [...previous, userMessage]);
     setInput("");
     setLoading(true);
+    const startedAt = Date.now();
 
     try {
       const response = await api.post(
@@ -526,10 +674,12 @@ export default function AIAssistant() {
         { message, history },
         { timeout: AI_REQUEST_TIMEOUT_MS },
       );
+      await waitForMinimumThinking(startedAt);
       const answer = response.data?.response;
 
       addAssistantMessage(
         answer || "AI chưa trả về nội dung. Bạn thử gửi lại câu hỏi nhé.",
+        Boolean(answer),
       );
     } catch (error) {
       addAssistantMessage(
@@ -566,25 +716,30 @@ export default function AIAssistant() {
     setIncidentForm({ ...DEFAULT_INCIDENT_FORM });
     setIncidentResult("");
     setIncidentError("");
+    setIncidentAnimating(false);
   };
 
   const handleResetMaintenance = () => {
     setMaintenanceForm({ ...DEFAULT_MAINTENANCE_FORM });
     setMaintenanceResult("");
     setMaintenanceError("");
+    setMaintenanceAnimating(false);
   };
 
   const handleResetRoom = () => {
     setRoomForm({ ...DEFAULT_ROOM_FORM });
     setRoomResult(null);
     setRoomError("");
+    setRoomAnimating(false);
   };
 
   const handleAnalyzeIncident = async (event) => {
     event.preventDefault();
+    const startedAt = Date.now();
     setIncidentLoading(true);
     setIncidentError("");
     setIncidentResult("");
+    setIncidentAnimating(false);
 
     try {
       const response = await api.post(
@@ -592,9 +747,10 @@ export default function AIAssistant() {
         incidentForm,
         { timeout: AI_REQUEST_TIMEOUT_MS },
       );
-      setIncidentResult(
-        response.data?.response || "AI chưa trả về nội dung phân tích.",
-      );
+      await waitForMinimumThinking(startedAt);
+      const answer = response.data?.response;
+      setIncidentResult(answer || "AI chưa trả về nội dung phân tích.");
+      setIncidentAnimating(Boolean(answer));
     } catch (error) {
       setIncidentError(
         getAIRequestErrorMessage(error, "Không thể phân tích sự cố."),
@@ -606,9 +762,11 @@ export default function AIAssistant() {
 
   const handleSuggestMaintenance = async (event) => {
     event.preventDefault();
+    const startedAt = Date.now();
     setMaintenanceLoading(true);
     setMaintenanceError("");
     setMaintenanceResult("");
+    setMaintenanceAnimating(false);
 
     try {
       const response = await api.post(
@@ -616,9 +774,10 @@ export default function AIAssistant() {
         maintenanceForm,
         { timeout: AI_REQUEST_TIMEOUT_MS },
       );
-      setMaintenanceResult(
-        response.data?.response || "AI chưa trả về đề xuất bảo trì.",
-      );
+      await waitForMinimumThinking(startedAt);
+      const answer = response.data?.response;
+      setMaintenanceResult(answer || "AI chưa trả về đề xuất bảo trì.");
+      setMaintenanceAnimating(Boolean(answer));
     } catch (error) {
       setMaintenanceError(
         getAIRequestErrorMessage(error, "Không thể tạo đề xuất bảo trì."),
@@ -630,9 +789,11 @@ export default function AIAssistant() {
 
   const handleFindRoom = async (event) => {
     event.preventDefault();
+    const startedAt = Date.now();
     setRoomLoading(true);
     setRoomError("");
     setRoomResult(null);
+    setRoomAnimating(false);
 
     try {
       const response = await api.post(
@@ -643,7 +804,9 @@ export default function AIAssistant() {
         },
         { timeout: AI_REQUEST_TIMEOUT_MS },
       );
+      await waitForMinimumThinking(startedAt);
       setRoomResult(response.data);
+      setRoomAnimating(Boolean(response.data?.response));
     } catch (error) {
       setRoomError(
         getAIRequestErrorMessage(error, "Không thể tìm phòng."),
@@ -659,6 +822,20 @@ export default function AIAssistant() {
     { id: "maintenance", icon: Wrench, label: "Bảo trì thiết bị" },
     { id: "room", icon: Search, label: "Tìm phòng" },
   ];
+
+  const handleTabChange = (tabId) => {
+    if (tabId !== "chat") {
+      setMessages((previous) =>
+        previous.map((message) =>
+          message.animate ? { ...message, animate: false } : message,
+        ),
+      );
+    }
+    if (tabId !== "incident") setIncidentAnimating(false);
+    if (tabId !== "maintenance") setMaintenanceAnimating(false);
+    if (tabId !== "room") setRoomAnimating(false);
+    setActiveTab(tabId);
+  };
 
   const renderError = (message) =>
     message ? (
@@ -727,7 +904,7 @@ export default function AIAssistant() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleTabChange(tab.id)}
               aria-current={isActive ? "page" : undefined}
               className={`flex min-h-10 shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition ${
                 isActive
@@ -772,6 +949,7 @@ export default function AIAssistant() {
           </div>
 
           <div
+            ref={chatScrollRef}
             className="flex-1 space-y-4 overflow-y-auto bg-slate-50/60 p-4 sm:p-5"
             aria-live="polite"
           >
@@ -779,6 +957,16 @@ export default function AIAssistant() {
               <MessageBubble
                 key={`${message.time || "message"}-${index}`}
                 message={message}
+                onAnimationComplete={() => finishChatAnimation(index)}
+                onReveal={() => {
+                  const container = chatScrollRef.current;
+                  if (
+                    container &&
+                    container.scrollHeight - container.scrollTop - container.clientHeight < 180
+                  ) {
+                    container.scrollTop = container.scrollHeight;
+                  }
+                }}
               />
             ))}
 
@@ -788,16 +976,11 @@ export default function AIAssistant() {
                   <Bot size={16} />
                 </span>
                 <div className="flex items-center gap-2 rounded-2xl rounded-bl-md border border-slate-100 bg-white px-4 py-3 text-sm text-slate-500 shadow-sm">
-                  <LoaderCircle
-                    size={15}
-                    className="animate-spin text-blue-600"
-                  />
-                  AI đang trả lời...
+                  <ThinkingDots />
                 </div>
               </div>
             )}
 
-            <div ref={messagesEndRef} />
           </div>
 
           <div className="border-t border-slate-100 bg-white px-3 py-3 sm:px-4">
@@ -924,8 +1107,14 @@ export default function AIAssistant() {
             description="Nguyên nhân và hướng xử lý đề xuất"
             icon={Sparkles}
           >
-            {incidentResult ? (
-              <ResultContent content={incidentResult} />
+            {incidentLoading ? (
+              <ThinkingDots panel />
+            ) : incidentResult ? (
+              <ResultContent
+                content={incidentResult}
+                animate={incidentAnimating}
+                onAnimationComplete={() => setIncidentAnimating(false)}
+              />
             ) : (
               <EmptyResult
                 icon={AlertTriangle}
@@ -1034,8 +1223,14 @@ export default function AIAssistant() {
             description="Các bước bảo trì và lịch dự kiến"
             icon={Wrench}
           >
-            {maintenanceResult ? (
-              <ResultContent content={maintenanceResult} />
+            {maintenanceLoading ? (
+              <ThinkingDots panel />
+            ) : maintenanceResult ? (
+              <ResultContent
+                content={maintenanceResult}
+                animate={maintenanceAnimating}
+                onAnimationComplete={() => setMaintenanceAnimating(false)}
+              />
             ) : (
               <EmptyResult
                 icon={Wrench}
@@ -1141,7 +1336,9 @@ export default function AIAssistant() {
             description="Các phòng trống phù hợp với yêu cầu"
             icon={Search}
           >
-            {roomResult ? (
+            {roomLoading ? (
+              <ThinkingDots panel />
+            ) : roomResult ? (
               <div className="space-y-4">
                 {Array.isArray(roomResult.rooms) &&
                 roomResult.rooms.length > 0 ? (
@@ -1175,7 +1372,11 @@ export default function AIAssistant() {
                 )}
 
                 {roomResult.response && (
-                  <ResultContent content={roomResult.response} />
+                  <ResultContent
+                    content={roomResult.response}
+                    animate={roomAnimating}
+                    onAnimationComplete={() => setRoomAnimating(false)}
+                  />
                 )}
               </div>
             ) : (

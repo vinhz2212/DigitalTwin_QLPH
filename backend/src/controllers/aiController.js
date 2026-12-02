@@ -1307,10 +1307,10 @@ const aiController = {
           )
           .join("; ");
         const scheduleScope =
-          `${asksExamSchedule ? "Lịch thi" : "Thời khóa biểu"} ngày ${date} ${buildingScope.label}`;
+          `${asksExamSchedule ? "Lịch thi" : "Thời khóa biểu"} ngày ${requestedDate} ${buildingScope.label}`;
         const responseText = schedules.length
           ? `${scheduleScope}: ${scheduleDetails}${schedules.length > 20 ? `; còn ${schedules.length - 20} buổi khác` : ""}.`
-          : `Không có ${asksExamSchedule ? "lịch thi" : "buổi học"} nào được ghi nhận ngày ${date} ${buildingScope.label}.`;
+          : `Không có ${asksExamSchedule ? "lịch thi" : "buổi học"} nào được ghi nhận ngày ${requestedDate} ${buildingScope.label}.`;
 
         await saveChatAnswer(req.user.id, message, responseText);
         return res.json({ response: responseText });

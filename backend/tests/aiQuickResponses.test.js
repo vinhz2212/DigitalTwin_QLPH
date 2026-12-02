@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 let geminiCalls = 0;
 let completedCases = [];
 let deviceRows = [];
+let scheduleRows = [];
 
 function mockModule(path, exports) {
   const filename = require.resolve(path);
@@ -26,6 +27,7 @@ mockModule("../src/config/database", {
     if (sql.includes("FROM Devices d") && sql.includes("SELECT d.name, d.status")) {
       return [deviceRows];
     }
+    if (sql.includes("FROM Schedules s")) return [scheduleRows];
     if (sql.includes("FROM Devices") && sql.includes("AS broken")) {
       return [[{ total: 240, active: 92, off: 147, broken: 1, repairing: 0 }]];
     }
@@ -205,6 +207,19 @@ test("chat answers a projector blur guidance question without Gemini", async () 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.source, "local");
   assert.match(res.body.response, /lấy nét/);
+  assert.equal(geminiCalls, 0);
+});
+
+test("chat answers a dated schedule question without a server error", async () => {
+  geminiCalls = 0;
+  scheduleRows = [];
+  const res = makeResponse();
+  await aiController.chat(
+    makeRequest({ message: "Lịch học ngày 15/10/2026" }),
+    res,
+  );
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body.response, /ngày 2026-10-15/);
   assert.equal(geminiCalls, 0);
 });
 
