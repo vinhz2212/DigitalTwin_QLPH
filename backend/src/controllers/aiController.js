@@ -426,7 +426,7 @@ async function getChatSystemContext() {
 
   return `
 Số liệu hiện tại của hệ thống Smart Campus:
-- Phòng học: ${roomStats?.total || 0} tổng, ${roomStats?.trong || 0} trống, ${roomStats?.dang_hoc || 0} đang học, ${roomStats?.bao_tri || 0} bảo trì, ${roomStats?.su_co || 0} có sự cố.
+- Phòng học: ${roomStats?.total || 0} tổng, ${roomStats?.trong || 0} trống, ${roomStats?.dang_hoc || 0} đang học, ${roomStats?.bao_tri || 0} bảo trì, ${roomStats?.su_co || 0} có sự cố, ${roomStats?.ngat_dien || 0} ngắt điện.
 - Thiết bị: ${deviceStats?.total || 0} tổng, ${deviceStats?.active || 0} đang hoạt động, ${deviceStats?.off || 0} đã tắt, ${deviceStats?.broken || 0} bị hỏng, ${deviceStats?.repairing || 0} đang sửa.
 - Sự cố đang xảy ra: ${incidentStats?.active || 0}.
 - Phiếu bảo trì đang mở: ${maintenanceStats?.open_total || 0} (${maintenanceStats?.pending || 0} chờ xử lý, ${maintenanceStats?.in_progress || 0} đang sửa). Chi tiết hiện có: ${maintenanceDetails}.
@@ -439,7 +439,7 @@ async function findSimilarCompletedMaintenance(deviceType, issue) {
   if (!deviceType || !issue) return null;
   try {
     const [cases] = await db.query(
-      `SELECT m.description, m.notes
+      `SELECT m.id, m.description, m.notes
        FROM Maintenance m
        JOIN Devices d ON d.id = m.device_id
        JOIN DeviceTypes dt ON dt.id = d.device_type_id
@@ -459,7 +459,13 @@ async function findSimilarCompletedMaintenance(deviceType, issue) {
           .filter((word) => keywords.has(word)).length,
       }))
       .sort((a, b) => b.overlap - a.overlap);
-    return ranked[0]?.overlap >= 2 ? ranked[0].notes.trim().slice(0, 180) : null;
+    return ranked[0]?.overlap >= 2
+      ? {
+          id: ranked[0].id,
+          description: ranked[0].description.trim().slice(0, 120),
+          notes: ranked[0].notes.trim().slice(0, 180),
+        }
+      : null;
   } catch (error) {
     console.error("Không thể tra phiếu bảo trì tương tự:", error);
     return null;
@@ -543,6 +549,49 @@ const aiController = {
       const normalizedQuestion = normalizeVietnamese(message);
       const roomCode = message.match(/\b([A-Za-z]\d{3})\b/)?.[1]?.toUpperCase();
       const requestedRoomType = getRequestedRoomType(normalizedQuestion);
+      const requestedDeviceType = [
+        { value: "may_chieu", label: "Máy chiếu", pattern: /may chieu/ },
+        { value: "dieu_hoa", label: "Điều hòa", pattern: /dieu hoa|may lanh/ },
+        { value: "may_tinh", label: "Máy tính", pattern: /may tinh/ },
+        { value: "quat", label: "Quạt", pattern: /\bquat\b/ },
+        { value: "den", label: "Đèn", pattern: /\bden\b/ },
+        { value: "loa", label: "Loa", pattern: /\bloa\b/ },
+      ].find(({ pattern }) => pattern.test(normalizedQuestion));
+
+      const asksSpecificDeviceStatus = Boolean(roomCode) &&
+        Boolean(requestedDeviceType) &&
+        /(trang thai|tinh trang|the nao|co hong|bi hong|co hoat dong|dang hoat dong|dang chay|da tat|dang tat|co dien|ngat dien)/.test(normalizedQuestion) &&
+        !/(phan tich|nguyen nhan|cach xu ly|huong xu ly|nen lam gi|can lam gi|bao tri|de xuat|goi y)/.test(normalizedQuestion);
+      if (asksSpecificDeviceStatus) {
+        const [devices] = await db.query(
+          `SELECT d.name, d.status, d.power_status,
+                  r.code AS room_code, r.power_status AS room_power_status
+           FROM Devices d
+           JOIN DeviceTypes dt ON d.device_type_id = dt.id
+           JOIN Rooms r ON d.room_id = r.id
+           WHERE UPPER(r.code) = ? AND dt.name = ?
+           ORDER BY d.name`,
+          [roomCode, requestedDeviceType.value],
+        );
+        const statusLabels = {
+          hoat_dong: "đang hoạt động",
+          tat: "đã tắt",
+          hong: "bị hỏng",
+          dang_sua: "đang sửa",
+        };
+        const responseText = devices.length
+          ? devices.map((device) => {
+              const power = device.room_power_status === "ngat_dien"
+                ? "nguồn điện phòng đang ngắt"
+                : device.power_status === "ngat_dien"
+                  ? "nguồn điện thiết bị đang ngắt"
+                  : "nguồn điện đang có";
+              return `${device.name} ở phòng ${device.room_code}: ${statusLabels[device.status] || device.status}; ${power}.`;
+            }).join(" ")
+          : `Không tìm thấy ${requestedDeviceType.label.toLowerCase()} ở phòng ${roomCode} trong dữ liệu hiện tại.`;
+        await saveChatAnswer(req.user.id, message, responseText);
+        return res.json({ response: responseText });
+      }
 
       const asksRoomPowerStatus =
         Boolean(roomCode) &&
@@ -733,7 +782,7 @@ const aiController = {
         !/(dang hoc|luc nay|hien tai)/.test(normalizedQuestion);
       const asksRoomStatus =
         Boolean(roomCode) &&
-        /(phong|dang hoc|co lop|co buoi hoc|lich|trong khong|dang su dung|suc chua|cho ngoi)/.test(
+        /(phong|trang thai|tinh trang|thong tin|tom tat|the nao|dang hoc|co lop|co buoi hoc|lich|trong khong|dang su dung|suc chua|cho ngoi)/.test(
           normalizedQuestion,
         ) &&
         !/(thiet bi|su co|phieu bao tri|bao tri thiet bi)/.test(
@@ -752,6 +801,7 @@ const aiController = {
               r.code,
               r.name,
               r.status,
+              r.power_status,
               r.capacity,
               b.code AS building_code,
               f.floor_number
@@ -794,11 +844,15 @@ const aiController = {
             bao_tri: "đang được ghi nhận là bảo trì",
             su_co: "đang được ghi nhận có sự cố",
           }[room.status] || `có trạng thái “${room.status}”`;
+          const powerStatus = room.power_status === "ngat_dien"
+            ? "đang ngắt điện"
+            : "đang có điện";
+          const dateLabel = date === today ? `hôm nay (${date})` : `ngày ${date}`;
 
           if (asksRoomCapacityByCode) {
             responseText =
               `Phòng ${room.code} có sức chứa ${room.capacity} người (${location}). ` +
-              `Trạng thái hiện được ghi nhận là ${currentStatus}.`;
+              `Trạng thái hiện được ghi nhận là ${currentStatus}; nguồn điện ${powerStatus}.`;
           } else if (roomSchedules.length) {
             const scheduleDetails = roomSchedules
               .map((schedule) => {
@@ -815,12 +869,12 @@ const aiController = {
               .join("; ");
 
             responseText = asksRoomScheduleByCode
-              ? `Lịch học hôm nay (${date}) của phòng ${room.code}: ${scheduleDetails}. (${location})`
-              : `Theo thời khóa biểu hôm nay (${date}), phòng ${room.code} hiện có buổi học: ${scheduleDetails}. Trạng thái phòng trong hệ thống: ${currentStatus} (${location}).`;
+              ? `Lịch học ${dateLabel} của phòng ${room.code}: ${scheduleDetails}. Trạng thái phòng trong hệ thống: ${currentStatus}; nguồn điện ${powerStatus}. (${location})`
+              : `Theo thời khóa biểu ${dateLabel}, phòng ${room.code} hiện có buổi học: ${scheduleDetails}. Trạng thái phòng trong hệ thống: ${currentStatus}; nguồn điện ${powerStatus}. (${location})`;
           } else {
             responseText = asksRoomScheduleByCode
-              ? `Hôm nay (${date}) chưa có buổi học nào được xếp trong phòng ${room.code} (${location}).`
-              : `Hiện không có buổi học nào được xếp trong phòng ${room.code} vào lúc ${time} ngày ${date}. Trạng thái phòng trong hệ thống: ${currentStatus} (${location}).`;
+              ? `Chưa có buổi học nào được xếp trong phòng ${room.code} ${dateLabel}. Trạng thái phòng trong hệ thống: ${currentStatus}; nguồn điện ${powerStatus}. (${location})`
+              : `Hiện không có buổi học nào được xếp trong phòng ${room.code} vào lúc ${time} ngày ${date}. Trạng thái phòng trong hệ thống: ${currentStatus}; nguồn điện ${powerStatus}. (${location})`;
           }
         }
 
@@ -1069,10 +1123,13 @@ const aiController = {
         return res.json({ response: responseText });
       }
 
+      const requestedIncidentType = inferIncidentType(message);
       const asksIncidentQuestion =
-        normalizedQuestion.includes("su co") &&
+        (normalizedQuestion.includes("su co") ||
+          (Boolean(roomCode) && Boolean(requestedIncidentType) &&
+            /(co|con|dang|nao|tinh trang|trang thai|the nao)/.test(normalizedQuestion))) &&
         (Boolean(roomCode) ||
-          /(dang xay ra|dang xu ly|bao nhieu|co may|nao|danh sach|liet ke|hien tai|da giai quyet|co su co khong)/.test(
+          /(dang xay ra|dang xu ly|bao nhieu|co may|nao|danh sach|liet ke|hien tai|da giai quyet|co su co khong|trang thai|tinh trang)/.test(
             normalizedQuestion,
           ));
 
@@ -1094,6 +1151,11 @@ const aiController = {
         } else if (!/(tong so|tat ca|lich su)/.test(normalizedQuestion)) {
           conditions.push("i.status IN (?, ?)");
           params.push("dang_xay_ra", "dang_xu_ly");
+        }
+
+        if (requestedIncidentType) {
+          conditions.push("i.type = ?");
+          params.push(requestedIncidentType);
         }
 
         if (roomCode) {
@@ -1127,9 +1189,12 @@ const aiController = {
               .slice(0, 15)
               .map((incident) => {
                 const incidentTypeLabels = {
+                  chay: "Cháy",
                   dieu_hoa_hong: "Điều hòa hỏng",
                   may_chieu_hong: "Máy chiếu hỏng",
                   mat_dien: "Mất điện",
+                  mat_internet: "Mất Internet",
+                  qua_tai: "Quá tải",
                 };
                 const severityLabels = {
                   thap: "thấp",
@@ -1353,14 +1418,31 @@ Quy tắc trả lời hội thoại:
     try {
       const { incident_type, description, room_code } = req.body;
       const shortGuide = buildIncidentGuidance(incident_type, room_code, description);
+      const [matchingIncidents] = room_code
+        ? await db.query(
+            `SELECT i.description, i.status
+             FROM Incidents i
+             JOIN Rooms r ON i.room_id = r.id
+             WHERE UPPER(r.code) = ? AND i.type = ?
+               AND i.status IN ('dang_xay_ra', 'dang_xu_ly')
+             ORDER BY i.occurred_at DESC
+             LIMIT 1`,
+            [String(room_code).toUpperCase(), incident_type],
+          )
+        : [[]];
+      const recordedIncident = matchingIncidents[0];
+      const evidence = recordedIncident
+        ? `Dữ liệu hệ thống: Có sự cố cùng loại đang ${recordedIncident.status === "dang_xu_ly" ? "xử lý" : "xảy ra"} tại phòng ${room_code}${recordedIncident.description ? `; mô tả đã ghi: ${recordedIncident.description}` : ""}.`
+        : `Dữ liệu hệ thống: Chưa tìm thấy sự cố cùng loại đang mở tại phòng ${room_code || "được chỉ định"}; phần dưới chỉ phân tích mô tả bạn nhập.`;
 
       const prompt = `
 Phân tích sự cố tại phòng ${room_code}:
 - Loại sự cố: ${incident_type}
 - Mô tả: ${description}
+${evidence}
 
 Trả lời tối đa 100 từ, gồm đánh giá thận trọng, bước xử lý ngay và phòng ngừa.
-Không khẳng định nguyên nhân nếu chưa kiểm tra thực tế. Không tự thay đổi trạng thái thiết bị.
+Phân biệt bản ghi hệ thống với mô tả người dùng; không khẳng định nguyên nhân nếu chưa kiểm tra thực tế. Không tự thay đổi trạng thái thiết bị.
 `;
 
       let response = shortGuide;
@@ -1377,6 +1459,8 @@ Không khẳng định nguyên nhân nếu chưa kiểm tra thực tế. Không 
           source = "fallback";
         }
       }
+
+      response = `${evidence}\n${response}`;
 
       await db.query(
         `
@@ -1419,9 +1503,9 @@ Không khẳng định nguyên nhân nếu chưa kiểm tra thực tế. Không 
 - Lần bảo trì gần nhất: ${last_maintenance || "Chưa có"}
 - Vấn đề hiện tại: ${issue}
 
-${similarCase ? `Ghi chú từ một phiếu tương tự đã hoàn tất: ${similarCase}` : "Chưa tìm thấy phiếu đã hoàn tất có ghi chú tương tự."}
+${similarCase ? `Phiếu bảo trì #${similarCase.id} đã hoàn tất, chỉ để tham khảo: mô tả “${similarCase.description}”; ghi chú xử lý “${similarCase.notes}”.` : "Chưa tìm thấy phiếu đã hoàn tất có ghi chú tương tự."}
 Trả lời tối đa 100 từ: đánh giá thận trọng, 2–3 bước kiểm tra và điều kiện lên lịch.
-Không tự đặt ngày, thời lượng hoặc khẳng định nguyên nhân khi chưa kiểm tra thực tế.
+Không tự đặt ngày, thời lượng hoặc khẳng định nguyên nhân khi chưa kiểm tra thực tế. Nếu dùng phiếu tham khảo, ghi đúng số phiếu và nói rõ cách xử lý cũ chưa chắc phù hợp với trường hợp này.
 `;
 
       let response = shortGuide;
@@ -1429,6 +1513,9 @@ Không tự đặt ngày, thời lượng hoặc khẳng định nguyên nhân k
       if (!shortGuide) {
         try {
           response = await generateContent(prompt, { mode: "quick" });
+          if (similarCase) {
+            response = `Tham khảo phiếu bảo trì #${similarCase.id} đã hoàn tất; cần kiểm tra xem có phù hợp với thiết bị này.\n${response}`;
+          }
           source = "gemini";
         } catch (error) {
           if (!isTemporaryGeminiError(error)) throw error;

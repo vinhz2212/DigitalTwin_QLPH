@@ -5,6 +5,9 @@ let geminiCalls = 0;
 let completedCases = [];
 let deviceRows = [];
 let scheduleRows = [];
+let roomRows = [];
+let incidentRows = [];
+let lastIncidentParams = [];
 
 function mockModule(path, exports) {
   const filename = require.resolve(path);
@@ -20,14 +23,21 @@ mockModule("../src/config/gemini", {
   },
 });
 mockModule("../src/config/database", {
-  query: async (sql) => {
+  query: async (sql, params) => {
     if (sql.includes("FROM Maintenance m") && sql.includes("m.notes")) {
       return [completedCases];
     }
     if (sql.includes("FROM Devices d") && sql.includes("SELECT d.name, d.status")) {
       return [deviceRows];
     }
-    if (sql.includes("FROM Schedules s")) return [scheduleRows];
+    if (sql.includes("FROM Rooms r") && sql.includes("WHERE UPPER(r.code) = ?")) {
+      return [roomRows];
+    }
+    if (sql.includes("FROM Schedules")) return [scheduleRows];
+    if (sql.includes("FROM Incidents i")) {
+      lastIncidentParams = params;
+      return [incidentRows];
+    }
     if (sql.includes("FROM Devices") && sql.includes("AS broken")) {
       return [[{ total: 240, active: 92, off: 147, broken: 1, repairing: 0 }]];
     }
@@ -72,7 +82,7 @@ function makeRequest(body) {
 test("common projector issue uses a completed matching case without Gemini", async () => {
   geminiCalls = 0;
   completedCases = [
-    { description: "Hình ảnh máy chiếu bị mờ", notes: "Đã chỉnh lấy nét." },
+    { id: 42, description: "Hình ảnh máy chiếu bị mờ", notes: "Đã chỉnh lấy nét." },
   ];
   const res = makeResponse();
   await aiController.suggestMaintenance(
@@ -86,7 +96,9 @@ test("common projector issue uses a completed matching case without Gemini", asy
   );
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.source, "local");
+  assert.match(res.body.response, /phiếu bảo trì #42 đã hoàn tất/);
   assert.match(res.body.response, /Đã chỉnh lấy nét/);
+  assert.match(res.body.response, /cần được kiểm tra lại/);
   assert.equal(geminiCalls, 0);
 });
 
@@ -111,6 +123,7 @@ test("unknown maintenance issue returns a cautious answer on Gemini 503", async 
 
 test("fire incident gives immediate guidance without calling Gemini", async () => {
   geminiCalls = 0;
+  incidentRows = [];
   const res = makeResponse();
   await aiController.analyzeIncident(
     makeRequest({ incident_type: "chay", room_code: "A101", description: "Có khói" }),
@@ -120,11 +133,32 @@ test("fire incident gives immediate guidance without calling Gemini", async () =
   assert.equal(res.body.source, "local");
   assert.match(res.body.response, /Sơ tán/);
   assert.match(res.body.response, /Nguyên nhân có thể/);
+  assert.match(res.body.response, /Chưa tìm thấy sự cố cùng loại đang mở/);
+  assert.equal(geminiCalls, 0);
+});
+
+test("incident analysis labels a matching open record as system evidence", async () => {
+  geminiCalls = 0;
+  incidentRows = [{
+    description: "Khói tại ổ cắm",
+    status: "dang_xu_ly",
+  }];
+  const res = makeResponse();
+  await aiController.analyzeIncident(
+    makeRequest({ incident_type: "chay", room_code: "A101", description: "quá tải điện" }),
+    res,
+  );
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body.response, /Dữ liệu hệ thống: Có sự cố cùng loại đang xử lý tại phòng A101/);
+  assert.match(res.body.response, /mô tả đã ghi: Khói tại ổ cắm/);
+  assert.match(res.body.response, /theo mô tả, chưa xác minh/);
+  assert.deepEqual(lastIncidentParams, ["A101", "chay"]);
   assert.equal(geminiCalls, 0);
 });
 
 test("incident analysis uses the reported electrical overload as an unverified cause", async () => {
   geminiCalls = 0;
+  incidentRows = [];
   const res = makeResponse();
   await aiController.analyzeIncident(
     makeRequest({
@@ -141,6 +175,7 @@ test("incident analysis uses the reported electrical overload as an unverified c
 
 test("complex incident returns labeled guidance when Gemini is unavailable", async () => {
   geminiCalls = 0;
+  incidentRows = [];
   const res = makeResponse();
   await aiController.analyzeIncident(
     makeRequest({
@@ -197,6 +232,65 @@ test("follow-up about a broken device fetches its current name from MySQL", asyn
   assert.equal(geminiCalls, 0);
 });
 
+test("a named device in a room reports its current status and power from MySQL", async () => {
+  geminiCalls = 0;
+  deviceRows = [{
+    name: "may_chieu - A101",
+    status: "tat",
+    power_status: "co_dien",
+    room_code: "A101",
+    room_power_status: "ngat_dien",
+  }];
+  const res = makeResponse();
+  await aiController.chat(makeRequest({ message: "Máy chiếu A101 thế nào?" }), res);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body.response, /may_chieu - A101/);
+  assert.match(res.body.response, /đã tắt/);
+  assert.match(res.body.response, /nguồn điện phòng đang ngắt/);
+  assert.doesNotMatch(res.body.response, /bị hỏng/);
+  assert.equal(geminiCalls, 0);
+});
+
+test("a missing device type in a room is not invented", async () => {
+  geminiCalls = 0;
+  deviceRows = [];
+  const res = makeResponse();
+  await aiController.chat(makeRequest({ message: "Điều hòa A101 có hỏng không?" }), res);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body.response, /Không tìm thấy điều hòa ở phòng A101/);
+  assert.equal(geminiCalls, 0);
+});
+
+test("a reported fire in a room is read from current incident records", async () => {
+  geminiCalls = 0;
+  incidentRows = [{
+    type: "chay",
+    description: "Có khói ở khu vực ổ cắm",
+    severity: "cao",
+    status: "dang_xay_ra",
+    room_code: "A101",
+    building_code: "A",
+  }];
+  const res = makeResponse();
+  await aiController.chat(makeRequest({ message: "Có sự cố cháy ở A101 không?" }), res);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body.response, /1 sự cố tại phòng A101/);
+  assert.match(res.body.response, /Cháy, phòng A101/);
+  assert.match(res.body.response, /Có khói ở khu vực ổ cắm/);
+  assert.deepEqual(lastIncidentParams, ["dang_xay_ra", "dang_xu_ly", "chay", "A101"]);
+  assert.equal(geminiCalls, 0);
+});
+
+test("a room with no matching incident does not invent one", async () => {
+  geminiCalls = 0;
+  incidentRows = [];
+  const res = makeResponse();
+  await aiController.chat(makeRequest({ message: "Có sự cố cháy ở A101 không?" }), res);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body.response, /không có sự cố phù hợp tại phòng A101/);
+  assert.equal(geminiCalls, 0);
+});
+
 test("chat answers a projector blur guidance question without Gemini", async () => {
   geminiCalls = 0;
   const res = makeResponse();
@@ -220,6 +314,51 @@ test("chat answers a dated schedule question without a server error", async () =
   );
   assert.equal(res.statusCode, 200);
   assert.match(res.body.response, /ngày 2026-10-15/);
+  assert.equal(geminiCalls, 0);
+});
+
+test("room status answer reads the current room and power state from MySQL", async () => {
+  geminiCalls = 0;
+  roomRows = [{
+    id: 1,
+    code: "A101",
+    name: "Phòng A101",
+    status: "bao_tri",
+    power_status: "ngat_dien",
+    capacity: 40,
+    building_code: "A",
+    floor_number: 1,
+  }];
+  scheduleRows = [];
+  const res = makeResponse();
+  await aiController.chat(makeRequest({ message: "Tình trạng A101 thế nào?" }), res);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body.response, /A101/);
+  assert.match(res.body.response, /bảo trì/);
+  assert.match(res.body.response, /nguồn điện đang ngắt điện/);
+  assert.equal(geminiCalls, 0);
+});
+
+test("room schedule for a specified date does not call it today", async () => {
+  geminiCalls = 0;
+  roomRows = [{
+    id: 1,
+    code: "A101",
+    status: "trong",
+    power_status: "co_dien",
+    capacity: 40,
+    building_code: "A",
+    floor_number: 1,
+  }];
+  scheduleRows = [];
+  const res = makeResponse();
+  await aiController.chat(
+    makeRequest({ message: "Lịch học phòng A101 ngày 15/10/2026" }),
+    res,
+  );
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body.response, /ngày 2026-10-15/);
+  assert.doesNotMatch(res.body.response, /hôm nay/);
   assert.equal(geminiCalls, 0);
 });
 

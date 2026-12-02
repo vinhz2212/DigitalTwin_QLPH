@@ -10,12 +10,10 @@ import {
 } from "@react-three/drei";
 import { useNavigate } from "react-router-dom";
 import {
-  CheckCircle,
   ChevronRight,
   Grid3X3,
   Maximize2,
   RotateCcw,
-  Thermometer,
   Users,
 } from "lucide-react";
 
@@ -1151,14 +1149,6 @@ export default function Twin() {
                         <span className="flex items-center gap-1">
                           <Users size={12} />
                           {room.capacity} chỗ
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <Thermometer size={12} />
-                          25°C
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <CheckCircle size={12} />
-                          Tốt
                         </span>
                       </span>
                     </button>

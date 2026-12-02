@@ -120,14 +120,14 @@ function buildMaintenanceGuidance({ device_name, device_type, issue, similarCase
   const checklist = getMaintenanceChecklist(device_type, issue);
   if (!checklist) return null;
   const previousCase = similarCase
-    ? `\nPhiếu tương tự đã hoàn tất: ${similarCase}`
+    ? `\nTham khảo phiếu bảo trì #${similarCase.id} đã hoàn tất: “${similarCase.description}” → ${similarCase.notes}. Cách xử lý cũ cần được kiểm tra lại cho thiết bị này.`
     : "";
-  return `Đề xuất cho ${device_name}: chưa thể xác định nguyên nhân chỉ từ mô tả “${issue}”.\n1. ${checklist}${previousCase}\n2. Chỉ ấn định thời gian và lịch bảo trì sau khi kiểm tra thực tế, đối chiếu lịch học và được phê duyệt.`;
+  return `Đề xuất cho ${device_name}: chưa thể xác định nguyên nhân chỉ từ mô tả “${issue}”.\n1. ${checklist}\n2. Chỉ ấn định thời gian và lịch bảo trì sau khi kiểm tra thực tế, đối chiếu lịch học và được phê duyệt.${previousCase}`;
 }
 
 function buildMaintenanceFallback({ device_name, issue, similarCase }) {
   const previousCase = similarCase
-    ? ` Phiếu tương tự đã hoàn tất ghi: ${similarCase}`
+    ? ` Tham khảo phiếu bảo trì #${similarCase.id} đã hoàn tất: “${similarCase.description}” → ${similarCase.notes}; cần kiểm tra lại trước khi áp dụng.`
     : "";
   return `Chưa đủ dữ liệu để chẩn đoán ${device_name} từ mô tả “${issue}”. Kiểm tra tình trạng thực tế, ghi nhận lỗi và chuyển kỹ thuật viên; chỉ lên lịch sau khi xác định công việc và thời lượng.${previousCase} Gemini hiện chưa phản hồi nên đây là hướng xử lý ban đầu.`;
 }
