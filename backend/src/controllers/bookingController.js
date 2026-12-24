@@ -285,6 +285,7 @@ const bookingController = {
       }
 
       const io = req.app.get("io");
+      io?.emit("timetable_bookings_changed");
       try {
         const statusLabels = {
           cho_duyet: "đang chờ duyệt",
@@ -345,6 +346,9 @@ const bookingController = {
       }
 
       const io = req.app.get("io");
+      if (booking.status === "da_duyet") {
+        io?.emit("timetable_bookings_changed");
+      }
       try {
         await createForUser({
           io,

@@ -9,6 +9,7 @@ router.use(authMiddleware);
 
 // Người đã đăng nhập được xem lịch
 router.get("/", scheduleController.getAll);
+router.get("/timetable", scheduleController.getTimetable);
 router.get("/room/:roomId", scheduleController.getByRoom);
 
 // Chỉ quản trị viên được thêm, sửa, xóa lịch

@@ -1,4 +1,5 @@
 const ScheduleModel = require("../models/scheduleModel");
+const BookingModel = require("../models/bookingModel");
 const {
   withRoomAvailabilityLock,
 } = require("../services/roomAvailabilityService");
@@ -123,6 +124,19 @@ const findAvailabilityConflict = async (
 };
 
 const scheduleController = {
+  getTimetable: async (_req, res) => {
+    try {
+      const [schedules, bookings] = await Promise.all([
+        ScheduleModel.getAll(),
+        BookingModel.getApprovedForTimetable(),
+      ]);
+      return res.json({ schedules, bookings });
+    } catch (error) {
+      console.error("Không thể tải thời khóa biểu:", error);
+      return res.status(500).json({ message: "Không thể tải thời khóa biểu." });
+    }
+  },
+
   getAll: async (req, res) => {
     try {
       const schedules = await ScheduleModel.getAll();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../services/api";
 import useSocket from "../../hooks/useSocket";
@@ -57,6 +57,15 @@ const SESSION_TYPES = {
     dot: "#f97316",
   },
 };
+
+const BOOKING_STYLE = {
+  label: "Đặt phòng",
+  bg: "#fdf2f8",
+  border: "#f9a8d4",
+  text: "#9d174d",
+};
+
+const TIMETABLE_TYPES = { ...SESSION_TYPES, booking: BOOKING_STYLE };
 
 const getDateOnly = (value) => (value ? String(value).slice(0, 10) : "");
 
@@ -133,9 +142,13 @@ const formatDateWithDay = (value) => {
 const getTime = (value) => (value ? String(value).slice(0, 5) : "--:--");
 
 const getSessionType = (schedule) =>
-  SESSION_TYPES[schedule?.session_type] ? schedule.session_type : "theory";
+  schedule.kind === "booking"
+    ? "booking"
+    : SESSION_TYPES[schedule.session_type]
+      ? schedule.session_type
+      : "theory";
 
-const getSessionStyle = (schedule) => SESSION_TYPES[getSessionType(schedule)];
+const getSessionStyle = (schedule) => TIMETABLE_TYPES[getSessionType(schedule)];
 
 const EMPTY_FORM = {
   room_id: "",
@@ -166,22 +179,33 @@ export default function Schedules() {
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const latestFetch = useRef(0);
 
   const fetchSchedules = useCallback(async () => {
+    const requestId = ++latestFetch.current;
     try {
       setLoading(true);
       setLoadError("");
 
-      const response = await api.get("/schedules");
-      setSchedules(Array.isArray(response.data) ? response.data : []);
+      const { data } = await api.get("/schedules/timetable");
+      if (requestId !== latestFetch.current) return;
+      setSchedules([
+        ...data.schedules,
+        ...data.bookings.map((booking) => ({
+          ...booking,
+          kind: "booking",
+          subject: "Đã duyệt",
+        })),
+      ]);
     } catch (error) {
+      if (requestId !== latestFetch.current) return;
       console.error("Không thể tải lịch học:", error);
       setLoadError(
         error.response?.data?.message ||
           "Không thể tải lịch học. Vui lòng thử lại.",
       );
     } finally {
-      setLoading(false);
+      if (requestId === latestFetch.current) setLoading(false);
     }
   }, []);
 
@@ -199,7 +223,11 @@ export default function Schedules() {
     fetchRooms();
   }, [fetchSchedules, fetchRooms]);
 
-  useSocket({ schedule_changed: fetchSchedules });
+  useSocket({
+    connect: fetchSchedules,
+    schedule_changed: fetchSchedules,
+    timetable_bookings_changed: fetchSchedules,
+  });
 
   const weekDates = useMemo(
     () => DAYS.map((_, index) => addDays(weekStart, index)),
@@ -236,17 +264,18 @@ export default function Schedules() {
 
         const matchesType =
           typeFilter === "all" ||
-          (typeFilter === "classes" && type !== "exam") ||
-          (typeFilter === "exam" && type === "exam");
+          (typeFilter === "classes" && (type === "theory" || type === "practical")) ||
+          typeFilter === type;
 
         const searchableText = [
           schedule.subject,
           schedule.instructor,
+          schedule.booked_by_name,
           schedule.room_code,
           schedule.room_name,
           schedule.building_name,
           schedule.semester,
-          SESSION_TYPES[type].label,
+          TIMETABLE_TYPES[type].label,
           formatDate(schedule.class_date),
           formatDateWithDay(schedule.class_date),
         ]
@@ -318,7 +347,7 @@ export default function Schedules() {
   };
 
   const openModal = (schedule = null) => {
-    if (!canManageSchedules) return;
+    if (!canManageSchedules || schedule?.kind === "booking") return;
 
     setFormError("");
 
@@ -445,11 +474,11 @@ export default function Schedules() {
           </div>
 
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 md:text-[26px]">
-            Lịch học, lịch thi theo tuần
+            Lịch học, lịch thi và đặt phòng
           </h1>
 
           <p className="mt-1 text-sm text-slate-500">
-            Chọn ngày, xem lịch theo tuần và phân biệt lịch học với lịch thi.
+            Xem lịch theo tuần, gồm cả các lượt đặt phòng đã duyệt.
           </p>
         </div>
 
@@ -472,6 +501,7 @@ export default function Schedules() {
             { value: "all", label: "Tất cả" },
             { value: "classes", label: "Lịch học" },
             { value: "exam", label: "Lịch thi" },
+            { value: "booking", label: "Đặt phòng" },
           ].map((filter) => (
             <button
               key={filter.value}
@@ -633,7 +663,7 @@ export default function Schedules() {
                 >
                   {count}
                 </span>
-                <span className="text-[11px] text-slate-400">buổi</span>
+                <span className="text-[11px] text-slate-400">mục</span>
               </span>
             </button>
           );
@@ -652,7 +682,7 @@ export default function Schedules() {
                 (total, date) => total + (schedulesByDate[date]?.length || 0),
                 0,
               )}{" "}
-              buổi
+              mục
             </p>
           </div>
 
@@ -701,7 +731,7 @@ export default function Schedules() {
                         {formatDate(date)}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-400">
-                        {count} buổi
+                        {count} mục
                       </p>
                     </div>
                   );
@@ -724,14 +754,18 @@ export default function Schedules() {
                       ) : (
                         daySchedules.map((schedule) => {
                           const style = getSessionStyle(schedule);
+                          const isBooking = schedule.kind === "booking";
+                          const canEdit = canManageSchedules && !isBooking;
+                          const Card = canEdit ? "button" : "div";
 
                           return (
-                            <button
-                              key={schedule.id}
-                              type="button"
-                              onClick={() => openModal(schedule)}
-                              disabled={!canManageSchedules}
-                              className={`block w-full rounded-xl border p-2.5 text-left ${canManageSchedules ? "transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-300" : "cursor-default"}`}
+                            <Card
+                              key={`${isBooking ? "booking" : "schedule"}-${schedule.id}`}
+                              {...(canEdit && {
+                                type: "button",
+                                onClick: () => openModal(schedule),
+                              })}
+                              className={`block w-full rounded-xl border p-2.5 text-left ${canEdit ? "transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-300" : ""}`}
                               style={{
                                 backgroundColor: style.bg,
                                 borderColor: style.border,
@@ -744,7 +778,7 @@ export default function Schedules() {
                                   color: style.text,
                                 }}
                               >
-                                {SESSION_TYPES[getSessionType(schedule)].label}
+                                {style.label}
                               </span>
 
                               <p
@@ -773,13 +807,15 @@ export default function Schedules() {
                                 </span>
                               </p>
 
-                              <p className="mt-1 flex items-center gap-1 truncate text-xs text-slate-500">
-                                <UserRound size={12} className="shrink-0" />
-                                <span className="truncate">
-                                  {schedule.instructor || "Chưa có giảng viên"}
+                              <p className="mt-1 flex items-start gap-1 text-xs text-slate-600">
+                                <UserRound size={12} className="mt-0.5 shrink-0" />
+                                <span className="min-w-0 break-words">
+                                  {isBooking
+                                    ? `Người đặt: ${schedule.booked_by_name || "Không rõ"}`
+                                    : schedule.instructor || "Chưa có giảng viên"}
                                 </span>
                               </p>
-                            </button>
+                            </Card>
                           );
                         })
                       )}
@@ -806,8 +842,8 @@ export default function Schedules() {
                 <tr>
                   {[
                     "Loại",
-                    "Môn học",
-                    "Giảng viên",
+                    "Môn học / Trạng thái",
+                    "Giảng viên / Người đặt",
                     "Phòng",
                     "Ngày",
                     "Thời gian",
@@ -826,10 +862,11 @@ export default function Schedules() {
               <tbody className="divide-y divide-slate-100">
                 {filteredSchedules.map((schedule) => {
                   const style = getSessionStyle(schedule);
+                  const isBooking = schedule.kind === "booking";
 
                   return (
                     <tr
-                      key={schedule.id}
+                      key={`${isBooking ? "booking" : "schedule"}-${schedule.id}`}
                       className="transition hover:bg-slate-50/80"
                     >
                       <td className="px-4 py-3">
@@ -841,7 +878,7 @@ export default function Schedules() {
                             color: style.text,
                           }}
                         >
-                          {SESSION_TYPES[getSessionType(schedule)].label}
+                          {style.label}
                         </span>
                       </td>
 
@@ -850,7 +887,9 @@ export default function Schedules() {
                       </td>
 
                       <td className="px-4 py-3 text-sm text-slate-600">
-                        {schedule.instructor || "—"}
+                        {isBooking
+                          ? schedule.booked_by_name || "Không rõ"
+                          : schedule.instructor || "—"}
                       </td>
 
                       <td className="px-4 py-3">
@@ -878,7 +917,10 @@ export default function Schedules() {
                         </span>
                       </td>
 
-                      {canManageSchedules && (
+                      {canManageSchedules && isBooking && (
+                        <td className="px-4 py-3 text-sm text-slate-500">—</td>
+                      )}
+                      {canManageSchedules && !isBooking && (
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-1">
                             <button
@@ -920,7 +962,7 @@ export default function Schedules() {
       </section>
 
       <section className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
-        {Object.entries(SESSION_TYPES).map(([type, style]) => (
+        {Object.entries(TIMETABLE_TYPES).map(([type, style]) => (
           <div key={type} className="flex items-center gap-2">
             <span
               className="h-3 w-3 rounded-sm border"

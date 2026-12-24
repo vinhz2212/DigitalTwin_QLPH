@@ -12,6 +12,24 @@ const bookingSelect = `
 `;
 
 const BookingModel = {
+  getApprovedForTimetable: async () => {
+    const [rows] = await db.query(`
+      SELECT b.id, b.room_id,
+             DATE_FORMAT(b.date, '%Y-%m-%d') AS class_date,
+             b.start_time, b.end_time,
+             r.code AS room_code, r.name AS room_name,
+             f.floor_number, bl.name AS building_name,
+             u.full_name AS booked_by_name
+      FROM Bookings b
+      JOIN Rooms r ON b.room_id = r.id
+      JOIN Floors f ON r.floor_id = f.id
+      JOIN Buildings bl ON f.building_id = bl.id
+      JOIN Users u ON b.user_id = u.id
+      WHERE b.status = 'da_duyet'
+    `);
+    return rows;
+  },
+
   getAll: async () => {
     const [rows] = await db.query(`
       ${bookingSelect}
