@@ -228,6 +228,79 @@ const bookingController = {
     }
   },
 
+  update: async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: "Mã lượt đặt phòng không hợp lệ." });
+    }
+    const validation = validateBooking(req.body);
+    if (validation.error) {
+      return res.status(400).json({ message: validation.error });
+    }
+
+    const changes = validation.value;
+    try {
+      const result = await withRoomAvailabilityLock(
+        changes.room_id,
+        async (connection, room) => {
+          const booking = await BookingModel.getById(id, connection, true);
+          if (!booking) return { notFound: true };
+          if (booking.status !== "da_duyet") {
+            return { conflict: "Lượt đặt không còn ở trạng thái đã duyệt. Vui lòng tải lại lịch." };
+          }
+
+          const slotChanged =
+            booking.room_id !== changes.room_id ||
+            booking.date_key !== changes.date ||
+            timeToSeconds(booking.start_time) !== timeToSeconds(changes.start_time) ||
+            timeToSeconds(booking.end_time) !== timeToSeconds(changes.end_time);
+          if (slotChanged) {
+            const conflict = await validateAvailability(changes, id, connection);
+            if (conflict) return { conflict };
+          }
+
+          await BookingModel.update(id, changes, connection);
+          return { booking, room };
+        },
+      );
+
+      if (result.notFound) {
+        return res.status(404).json({ message: "Không tìm thấy yêu cầu đặt phòng." });
+      }
+      if (result.conflict) {
+        return res.status(409).json({ message: result.conflict });
+      }
+
+      const io = req.app.get("io");
+      const { booking, room } = result;
+      io?.emit("timetable_bookings_changed");
+      io?.to(`user:${booking.user_id}`)
+        .to("role:admin")
+        .to("role:ky_thuat_vien")
+        .emit("booking_updated", { id });
+
+      try {
+        await createForUser({
+          io,
+          userId: booking.user_id,
+          content: `Lượt đặt phòng đã được cập nhật: phòng ${room.code}, ngày ${formatDateForNotification(changes.date)}, từ ${changes.start_time.slice(0, 5)} đến ${changes.end_time.slice(0, 5)}.`,
+          type: "dat_phong",
+          severity: "info",
+        });
+      } catch (notificationError) {
+        console.error("Không thể tạo thông báo chỉnh sửa đặt phòng:", notificationError);
+      }
+
+      return res.json({ message: "Đã cập nhật lượt đặt phòng." });
+    } catch (error) {
+      if (error.code === "ROOM_NOT_FOUND") {
+        return res.status(400).json({ message: "Phòng học không tồn tại." });
+      }
+      console.error("Lỗi chỉnh sửa đặt phòng:", error);
+      return res.status(500).json({ message: "Không thể cập nhật lượt đặt phòng." });
+    }
+  },
+
   updateStatus: async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -258,9 +331,12 @@ const bookingController = {
             );
 
             if (!currentBooking) return { notFound: true };
+            if (currentBooking.room_id !== booking.room_id) {
+              return { availabilityError: "Phòng đã thay đổi. Vui lòng tải lại và thử lại." };
+            }
 
             const availabilityError = await validateAvailability(
-              currentBooking,
+              { ...currentBooking, date: currentBooking.date_key },
               id,
               connection,
             );
@@ -346,9 +422,7 @@ const bookingController = {
       }
 
       const io = req.app.get("io");
-      if (booking.status === "da_duyet") {
-        io?.emit("timetable_bookings_changed");
-      }
+      io?.emit("timetable_bookings_changed");
       try {
         await createForUser({
           io,

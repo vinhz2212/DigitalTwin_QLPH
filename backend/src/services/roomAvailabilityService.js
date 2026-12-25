@@ -9,7 +9,7 @@ async function withRoomAvailabilityLock(roomId, work) {
     // Mọi thao tác tạo lịch/đặt phòng đều khóa cùng một dòng phòng trước.
     // Nhờ đó hai yêu cầu đồng thời không thể cùng vượt qua bước kiểm tra trùng.
     const [rooms] = await connection.query(
-      "SELECT id, status FROM Rooms WHERE id = ? LIMIT 1 FOR UPDATE",
+      "SELECT id, code, status FROM Rooms WHERE id = ? LIMIT 1 FOR UPDATE",
       [roomId],
     );
 

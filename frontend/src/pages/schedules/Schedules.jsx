@@ -159,7 +159,12 @@ const EMPTY_FORM = {
   start_time: "07:00",
   end_time: "09:00",
   semester: "",
+  purpose: "",
+  note: "",
 };
+
+const getEntryKey = (entry) =>
+  `${entry.kind === "booking" ? "booking" : "schedule"}-${entry.id}`;
 
 export default function Schedules() {
   const { user } = useAuth();
@@ -178,7 +183,8 @@ export default function Schedules() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState(null);
+  const [deletingKey, setDeletingKey] = useState(null);
+  const editingBooking = editSchedule?.kind === "booking";
   const latestFetch = useRef(0);
 
   const fetchSchedules = useCallback(async () => {
@@ -271,6 +277,7 @@ export default function Schedules() {
           schedule.subject,
           schedule.instructor,
           schedule.booked_by_name,
+          schedule.purpose,
           schedule.room_code,
           schedule.room_name,
           schedule.building_name,
@@ -347,21 +354,25 @@ export default function Schedules() {
   };
 
   const openModal = (schedule = null) => {
-    if (!canManageSchedules || schedule?.kind === "booking") return;
+    if (!canManageSchedules) return;
 
     setFormError("");
 
     if (schedule) {
+      const isBooking = schedule.kind === "booking";
       setEditSchedule(schedule);
       setForm({
+        ...EMPTY_FORM,
         room_id: String(schedule.room_id ?? ""),
         subject: schedule.subject ?? "",
         session_type: getSessionType(schedule),
         instructor: schedule.instructor ?? "",
         class_date: getDateOnly(schedule.class_date),
-        start_time: getTime(schedule.start_time),
-        end_time: getTime(schedule.end_time),
+        start_time: isBooking ? schedule.start_time : getTime(schedule.start_time),
+        end_time: isBooking ? schedule.end_time : getTime(schedule.end_time),
         semester: schedule.semester ?? "",
+        purpose: schedule.purpose ?? "",
+        note: schedule.note ?? "",
       });
     } else {
       setEditSchedule(null);
@@ -395,16 +406,16 @@ export default function Schedules() {
     setFormError("");
 
     if (!parseLocalDate(form.class_date)) {
-      setFormError("Vui lòng chọn ngày học hợp lệ.");
+      setFormError("Vui lòng chọn ngày hợp lệ.");
       return;
     }
 
-    if (!SESSION_TYPES[form.session_type]) {
+    if (!editingBooking && !SESSION_TYPES[form.session_type]) {
       setFormError("Vui lòng chọn loại buổi hợp lệ.");
       return;
     }
 
-    if (form.start_time >= form.end_time) {
+    if (form.start_time.padEnd(8, ":00") >= form.end_time.padEnd(8, ":00")) {
       setFormError("Giờ kết thúc phải sau giờ bắt đầu.");
       return;
     }
@@ -412,21 +423,37 @@ export default function Schedules() {
     try {
       setSaving(true);
 
-      const payload = {
+      const slot = {
         room_id: Number(form.room_id),
-        subject: form.subject.trim(),
-        session_type: form.session_type,
-        instructor: form.instructor.trim(),
-        class_date: form.class_date,
         start_time: form.start_time,
         end_time: form.end_time,
-        semester: form.semester.trim(),
       };
 
-      if (editSchedule) {
-        await api.put(`/schedules/${editSchedule.id}`, payload);
+      if (editingBooking) {
+        await api.put(`/bookings/${editSchedule.id}`, {
+          ...slot,
+          date: form.class_date,
+          purpose: form.purpose.trim(),
+          note: form.note.trim(),
+        });
+        if (form.class_date !== editSchedule.class_date) {
+          setWeekStart(getMonday(form.class_date));
+          setSelectedDay("");
+        }
       } else {
-        await api.post("/schedules", payload);
+        const payload = {
+          ...slot,
+          subject: form.subject.trim(),
+          session_type: form.session_type,
+          instructor: form.instructor.trim(),
+          class_date: form.class_date,
+          semester: form.semester.trim(),
+        };
+        if (editSchedule) {
+          await api.put(`/schedules/${editSchedule.id}`, payload);
+        } else {
+          await api.post("/schedules", payload);
+        }
       }
 
       setShowModal(false);
@@ -446,17 +473,22 @@ export default function Schedules() {
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm("Bạn có chắc muốn xóa lịch này?")) return;
+  const handleDelete = async (entry) => {
+    const isBooking = entry.kind === "booking";
+    const label = isBooking ? "lượt đặt phòng" : "lịch";
+    const details = isBooking
+      ? ` ${entry.room_code} ngày ${formatDate(entry.class_date)}, ${getTime(entry.start_time)}–${getTime(entry.end_time)}`
+      : " này";
+    if (!window.confirm(`Bạn có chắc muốn xóa ${label}${details}?`)) return;
 
     try {
-      setDeletingId(id);
-      await api.delete(`/schedules/${id}`);
+      setDeletingKey(getEntryKey(entry));
+      await api.delete(`/${isBooking ? "bookings" : "schedules"}/${entry.id}`);
       await fetchSchedules();
     } catch (error) {
-      window.alert(error.response?.data?.message || "Không thể xóa lịch.");
+      window.alert(error.response?.data?.message || `Không thể xóa ${label}.`);
     } finally {
-      setDeletingId(null);
+      setDeletingKey(null);
     }
   };
 
@@ -677,11 +709,12 @@ export default function Schedules() {
               {viewMode === "week" ? "Lịch trong tuần" : "Danh sách lịch"}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              {weekLabel} ·{" "}
-              {weekDates.reduce(
-                (total, date) => total + (schedulesByDate[date]?.length || 0),
-                0,
-              )}{" "}
+              {viewMode === "week"
+                ? `${weekLabel} · ${weekDates.reduce(
+                    (total, date) => total + (schedulesByDate[date]?.length || 0),
+                    0,
+                  )}`
+                : `Tất cả các tuần · ${filteredSchedules.length}`}{" "}
               mục
             </p>
           </div>
@@ -755,12 +788,12 @@ export default function Schedules() {
                         daySchedules.map((schedule) => {
                           const style = getSessionStyle(schedule);
                           const isBooking = schedule.kind === "booking";
-                          const canEdit = canManageSchedules && !isBooking;
+                          const canEdit = canManageSchedules;
                           const Card = canEdit ? "button" : "div";
 
                           return (
                             <Card
-                              key={`${isBooking ? "booking" : "schedule"}-${schedule.id}`}
+                              key={getEntryKey(schedule)}
                               {...(canEdit && {
                                 type: "button",
                                 onClick: () => openModal(schedule),
@@ -842,7 +875,7 @@ export default function Schedules() {
                 <tr>
                   {[
                     "Loại",
-                    "Môn học / Trạng thái",
+                    "Môn học / Mục đích",
                     "Giảng viên / Người đặt",
                     "Phòng",
                     "Ngày",
@@ -863,10 +896,13 @@ export default function Schedules() {
                 {filteredSchedules.map((schedule) => {
                   const style = getSessionStyle(schedule);
                   const isBooking = schedule.kind === "booking";
+                  const rowKey = getEntryKey(schedule);
+                  const deleteLabel = isBooking ? "Xóa lượt đặt phòng" : "Xóa lịch";
+                  const editLabel = isBooking ? "Chỉnh sửa lượt đặt phòng" : "Chỉnh sửa lịch";
 
                   return (
                     <tr
-                      key={`${isBooking ? "booking" : "schedule"}-${schedule.id}`}
+                      key={rowKey}
                       className="transition hover:bg-slate-50/80"
                     >
                       <td className="px-4 py-3">
@@ -883,6 +919,11 @@ export default function Schedules() {
                       </td>
 
                       <td className="px-4 py-3 font-semibold text-slate-800">
+                        {isBooking && schedule.purpose && (
+                          <p className="mb-0.5 max-w-xs break-words">
+                            {schedule.purpose}
+                          </p>
+                        )}
                         {schedule.subject}
                       </td>
 
@@ -917,30 +958,27 @@ export default function Schedules() {
                         </span>
                       </td>
 
-                      {canManageSchedules && isBooking && (
-                        <td className="px-4 py-3 text-sm text-slate-500">—</td>
-                      )}
-                      {canManageSchedules && !isBooking && (
+                      {canManageSchedules && (
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => openModal(schedule)}
                               className="rounded-lg p-2 text-blue-600 transition hover:bg-blue-50"
-                              title="Chỉnh sửa lịch"
-                              aria-label="Chỉnh sửa lịch"
+                              title={editLabel}
+                              aria-label={editLabel}
                             >
                               <Edit2 size={16} />
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDelete(schedule.id)}
-                              disabled={deletingId === schedule.id}
+                              onClick={() => handleDelete(schedule)}
+                              disabled={deletingKey !== null}
                               className="rounded-lg p-2 text-slate-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                              title="Xóa lịch"
-                              aria-label="Xóa lịch"
+                              title={deleteLabel}
+                              aria-label={deleteLabel}
                             >
-                              {deletingId === schedule.id ? (
+                              {deletingKey === rowKey ? (
                                 <LoaderCircle
                                   size={16}
                                   className="animate-spin"
@@ -998,7 +1036,9 @@ export default function Schedules() {
                   id="schedule-modal-title"
                   className="mt-1 text-xl font-bold text-slate-900"
                 >
-                  {editSchedule ? "Chỉnh sửa buổi học" : "Thêm buổi học"}
+                  {editingBooking
+                    ? "Chỉnh sửa lượt đặt phòng"
+                    : editSchedule ? "Chỉnh sửa buổi học" : "Thêm buổi học"}
                 </h2>
               </div>
 
@@ -1014,6 +1054,12 @@ export default function Schedules() {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-5 p-6">
+              {editingBooking && (
+                <p className="rounded-lg bg-pink-50 px-4 py-2.5 text-sm text-pink-800">
+                  Người đặt: <strong>{editSchedule.booked_by_name || "Không rõ"}</strong>
+                  {" · Đã duyệt"}
+                </p>
+              )}
               <div>
                 <label
                   htmlFor="schedule-room"
@@ -1045,6 +1091,35 @@ export default function Schedules() {
                 </div>
               </div>
 
+              {editingBooking ? (
+                <div className="space-y-4">
+                  <div>
+                    <label htmlFor="booking-purpose" className="mb-2 block text-sm font-semibold text-slate-700">
+                      Mục đích đặt phòng
+                    </label>
+                    <input
+                      id="booking-purpose"
+                      value={form.purpose}
+                      maxLength={255}
+                      onChange={(event) => updateForm("purpose", event.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="booking-note" className="mb-2 block text-sm font-semibold text-slate-700">
+                      Ghi chú
+                    </label>
+                    <textarea
+                      id="booking-note"
+                      rows={3}
+                      value={form.note}
+                      onChange={(event) => updateForm("note", event.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
+                    />
+                  </div>
+                </div>
+              ) : (
+              <>
               <div>
                 <label
                   htmlFor="schedule-subject"
@@ -1105,13 +1180,15 @@ export default function Schedules() {
                   className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
                 />
               </div>
+              </>
+              )}
 
               <div>
                 <label
                   htmlFor="schedule-date"
                   className="mb-2 block text-sm font-semibold text-slate-700"
                 >
-                  Ngày học hoặc ngày thi
+                  {editingBooking ? "Ngày sử dụng phòng" : "Ngày học hoặc ngày thi"}
                 </label>
                 <input
                   id="schedule-date"
@@ -1130,7 +1207,7 @@ export default function Schedules() {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className={`grid grid-cols-1 gap-4 ${editingBooking ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
                 <div>
                   <label
                     htmlFor="schedule-start"
@@ -1141,6 +1218,7 @@ export default function Schedules() {
                   <input
                     id="schedule-start"
                     type="time"
+                    step={editingBooking ? 1 : undefined}
                     value={form.start_time}
                     onChange={(event) =>
                       updateForm("start_time", event.target.value)
@@ -1160,6 +1238,7 @@ export default function Schedules() {
                   <input
                     id="schedule-end"
                     type="time"
+                    step={editingBooking ? 1 : undefined}
                     value={form.end_time}
                     onChange={(event) =>
                       updateForm("end_time", event.target.value)
@@ -1169,7 +1248,7 @@ export default function Schedules() {
                   />
                 </div>
 
-                <div>
+                {!editingBooking && <div>
                   <label
                     htmlFor="schedule-semester"
                     className="mb-2 block text-sm font-semibold text-slate-700"
@@ -1187,7 +1266,7 @@ export default function Schedules() {
                     required
                     className="w-full rounded-xl border border-slate-200 px-3 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
                   />
-                </div>
+                </div>}
               </div>
 
               {formError && (

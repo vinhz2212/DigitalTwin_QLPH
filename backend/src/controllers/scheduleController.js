@@ -124,11 +124,11 @@ const findAvailabilityConflict = async (
 };
 
 const scheduleController = {
-  getTimetable: async (_req, res) => {
+  getTimetable: async (req, res) => {
     try {
       const [schedules, bookings] = await Promise.all([
         ScheduleModel.getAll(),
-        BookingModel.getApprovedForTimetable(),
+        BookingModel.getApprovedForTimetable(req.user.role === "admin"),
       ]);
       return res.json({ schedules, bookings });
     } catch (error) {

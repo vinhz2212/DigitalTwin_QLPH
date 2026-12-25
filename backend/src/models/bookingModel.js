@@ -12,14 +12,14 @@ const bookingSelect = `
 `;
 
 const BookingModel = {
-  getApprovedForTimetable: async () => {
+  getApprovedForTimetable: async (includeDetails = false) => {
     const [rows] = await db.query(`
       SELECT b.id, b.room_id,
              DATE_FORMAT(b.date, '%Y-%m-%d') AS class_date,
              b.start_time, b.end_time,
              r.code AS room_code, r.name AS room_name,
              f.floor_number, bl.name AS building_name,
-             u.full_name AS booked_by_name
+             u.full_name AS booked_by_name${includeDetails ? ", b.purpose, b.note" : ""}
       FROM Bookings b
       JOIN Rooms r ON b.room_id = r.id
       JOIN Floors f ON r.floor_id = f.id
@@ -55,9 +55,10 @@ const BookingModel = {
 
   getById: async (id, executor = db, forUpdate = false) => {
     const [rows] = await executor.query(
-      `SELECT b.*, r.code AS room_code
+      `SELECT b.*, DATE_FORMAT(b.date, '%Y-%m-%d') AS date_key
+             ${forUpdate ? "" : ", r.code AS room_code"}
        FROM Bookings b
-       JOIN Rooms r ON b.room_id = r.id
+       ${forUpdate ? "" : "JOIN Rooms r ON b.room_id = r.id"}
        WHERE b.id = ?
        LIMIT 1${forUpdate ? " FOR UPDATE" : ""}`,
       [id],
@@ -157,6 +158,16 @@ const BookingModel = {
       [status, id],
     );
     return result.affectedRows;
+  },
+
+  update: async (id, data, executor = db) => {
+    const { room_id, date, start_time, end_time, purpose, note } = data;
+    await executor.query(
+      `UPDATE Bookings
+       SET room_id = ?, \`date\` = ?, start_time = ?, end_time = ?, purpose = ?, note = ?
+       WHERE id = ?`,
+      [room_id, date, start_time, end_time, purpose, note, id],
+    );
   },
 
   delete: async (id) => {

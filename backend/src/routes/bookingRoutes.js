@@ -21,7 +21,8 @@ router.get(
 // Người đã đăng nhập được gửi yêu cầu đặt phòng
 router.post("/", bookingController.create);
 
-// Chỉ quản trị viên được duyệt, từ chối, hủy hoặc xóa lượt đặt
+// Chỉ quản trị viên được chỉnh sửa, duyệt, từ chối, hủy hoặc xóa lượt đặt
+router.put("/:id", requireRole("admin"), bookingController.update);
 router.patch(
   "/:id/status",
   requireRole("admin"),

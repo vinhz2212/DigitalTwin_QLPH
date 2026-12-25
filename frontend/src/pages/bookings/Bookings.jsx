@@ -137,6 +137,7 @@ export default function Bookings() {
   useSocket({
     booking_created: fetchAll,
     booking_status_changed: fetchAll,
+    booking_updated: fetchAll,
     booking_deleted: fetchAll,
   });
 

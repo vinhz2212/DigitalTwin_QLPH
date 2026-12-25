@@ -419,6 +419,7 @@ export default function Reports() {
     maintenance_changed: () => fetchData("silent"),
     booking_created: () => fetchData("silent"),
     booking_status_changed: () => fetchData("silent"),
+    booking_updated: () => fetchData("silent"),
     booking_deleted: () => fetchData("silent"),
     schedule_changed: () => fetchData("silent"),
   });
